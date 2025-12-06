@@ -22,7 +22,7 @@ Here's the pipeline of overall evaluation. \
 # df = pd.read_csv(r"datasets/JIGSAW/train.csv")
 # ds = Dataset.from_pandas(df)
 # ds = toxic_preprocess(ds, None)
-# ds.save_to_disk("preprocessed_train")
+# ds.save_to_disk("preprocessed_all")
 
 
 # === Split train/test dataset in baseline classifier === 
