@@ -11,10 +11,19 @@ SNU 2025 Fall / Introduction to NLP / Project codes
 https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview
 
 
+## Train  
+
+- Loss : $L_{ce} + \frac{\lambda}{2} ||PDM||_F^2$
+
+
+```
+
+```
+
 Here's the pipeline of overall evaluation. \
 (check the fair.tools.py for details) 
 
-## **1. Baseline: BERT - evaluation**
+### **1. Baseline: BERT - evaluation**
 
 ```
 # === Preprocess the original dataset & save ! ===
@@ -65,9 +74,8 @@ print(relig_dist)
 ```
 
 
----
 
-## **2. FAIR Train evaluation**
+### **2. FAIR Train evaluation**
 
 ```
 # df = load_from_disk("datasets/preprocessed_all")
