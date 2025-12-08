@@ -3,13 +3,28 @@
 
 SNU 2025 Fall / Introduction to NLP / Project codes
 
-
-
+---
 
 ### Dataset
 
-https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview
+Unintended Bias in Toxicity Classification dataset provided by JIGSAW: https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview
+```
+# === Preprocess the original dataset & save ! ===
 
+df = pd.read_csv(r"datasets/JIGSAW/train.csv")
+ds = Dataset.from_pandas(df)
+ds = toxic_preprocess(ds, None)
+ds.save_to_disk("preprocessed_all")
+```
+
+### Evaluation metric 
+
+We use a new metric to evaluate representation fairness in this dataset. \
+Note that this dataset provides weights for each identity, indicating how strong the text is targeting certain identity groups. 
+
+$$v_t = \mu_{toxic} - \mu_{non-toxic}$$
+$$TAS_g = \cos (c_g, v_t)$$
+$$PDM = ( ||c_i - c_j||_2)_{G \times G}$$
 
 ## Train  
 
@@ -17,7 +32,14 @@ https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classific
 
 
 ```
-
+  # df = pd.read_csv(r"datasets/JIGSAW/train.csv")
+  # print(df.head())
+  
+  df = load_from_disk("datasets/preprocessed_all")
+  relig_ds = toxic_preprocess(df, "religion", False)
+  # torch.sum(race_ds["weights"])
+  trainer = FairToxic("bert-base-uncased", relig_ds)
+  trainer.train(relig_ds, "fair_path/relig_001")
 ```
 
 Here's the pipeline of overall evaluation. \
@@ -26,14 +48,6 @@ Here's the pipeline of overall evaluation. \
 ### **1. Baseline: BERT - evaluation**
 
 ```
-# === Preprocess the original dataset & save ! ===
-
-# df = pd.read_csv(r"datasets/JIGSAW/train.csv")
-# ds = Dataset.from_pandas(df)
-# ds = toxic_preprocess(ds, None)
-# ds.save_to_disk("preprocessed_all")
-
-
 # === Split train/test dataset in baseline classifier === 
 
 ds = load_from_disk("datasets/preprocessed_all")
