@@ -123,3 +123,15 @@ SAVE_DIR = './datasets/outputs'
 ```
 python contrastive_fair.py
 ```
+
+**This will**
+
+- Train a baseline BERT toxicity classifier (CE loss)
+- Train a debiased model (CE + contrastive loss)
+- Evaluate both on:
+overall metrics (accuracy, precision, recall, F1, FPR, TPR)
+subgroup metrics for race and religion
+- Save:
+    
+    JSON results to `./datasets/outputs/{race,religion}/results_{group}.json`
+    Plots (subgroup metrics, gap / range, pairwise heatmaps) to `./datasets/outputs/{race,religion}/*.png`
