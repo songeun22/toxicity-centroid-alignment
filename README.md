@@ -5,7 +5,7 @@ SNU 2025 Fall / Introduction to NLP / Project codes
 
 ---
 
-We aim to reduce unintended bias, especially focusing on deviation in FPR within certain identities mentioned in the texts, while preserving the classification accuracy. Our method focuses on diminishing identity representation in the embedding space with a simple regularization on the standard CE loss. \
+We aim to reduce unintended bias, especially focusing on deviation in FPR within certain identities mentioned in the texts, while preserving the classification accuracy. Our method focuses on diminishing identity representation in the embedding space with a simple regularization on the standard CE loss. 
 
 Compared to the well-known contrastive learning method, this method does not require any pair dataset construction(which is apparently burdensome), and solely focues on the distance between mean embedding vectors of each subgroups. 
 
