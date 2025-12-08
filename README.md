@@ -113,7 +113,12 @@ relig_res, relig_metric = subgroup_eval(eval_pred, "religion", True, True)
 
 ## Appendix
 
-We've first tried to use contrastive learning based on our observations using TAS(Toxicity Alignment Score). The code for this experiment is provided in ```contrastive_fair.py```. 
+We've first tried to use contrastive learning based on our observations using TAS(Toxicity Alignment Score). The code for this experiment is provided in ```contrastive_fair.py```. \
+The script expects this path by default:
+```
+DATA_PATH = './datasets/train.csv'
+SAVE_DIR = './datasets/outputs'
+```
 
 ```
 python contrastive_fair.py
