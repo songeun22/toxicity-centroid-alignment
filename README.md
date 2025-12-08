@@ -5,6 +5,12 @@ SNU 2025 Fall / Introduction to NLP / Project codes
 
 ---
 
+We aim to reduce unintended bias, especially focusing on deviation in FPR within certain identities mentioned in the texts, while preserving the classification accuracy. Our method focuses on diminishing identity representation in the embedding space with a simple regularization on the standard CE loss. \
+
+Compared to the well-known contrastive learning method, this method does not require any pair dataset construction(which is apparently burdensome), and solely focues on the distance between mean embedding vectors of each subgroups. 
+
+---
+
 ### Dataset
 
 Unintended Bias in Toxicity Classification dataset provided by JIGSAW: https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview
@@ -103,4 +109,12 @@ relig_res, relig_metric = subgroup_eval(eval_pred, "religion", True, True)
 ```
 
 
+--- 
 
+## Appendix
+
+We've first tried to use contrastive learning based on our observations using TAS(Toxicity Alignment Score). The code for this experiment is provided in ```contrastive_fair.py```. 
+
+```
+python contrastive_fair.py
+```
