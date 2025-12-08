@@ -58,59 +58,58 @@ def print_eval(true_label, pred_label):
 
 
 def toxic_preprocess(dataset, group, eval):
-    """
-    Preprocess dataframe with given group name, converted to Hugging Face Dataset.
-
-    Input:
-        dataset: Dataset
-        group: group name [None, "gender", "race", "religion"] - if None, it's for baseline classifier 
-        eval: True if you need to include "preds" column
-    """
-
     group_colnames = {
         "gender": ['female', 'male', 'transgender', 'other_gender'], 
         "race" : ["black", "white" ,"asian", "latino", "other_race_or_ethnicity"], 
         "religion" : ["christian", "jewish", "muslim", "hindu", "buddhist", "atheist", "other_religion"]
     }
 
-    if group is None: 
-        dataset = dataset.filter(lambda x: x['comment_text'] is not None and x['target'] is not None)
-        dataset = dataset.map(lambda x: {"label": int(x["target"] >= 0.5)})
-        
-        dataset = dataset.rename_column("comment_text", "text")
-        dataset = dataset.rename_column("target", "toxicity")
 
+    all_identity_cols = (
+        group_colnames["gender"] + 
+        group_colnames["race"] +
+        group_colnames["religion"]
+    )
+
+    if group is None:
+        ...
         return dataset
 
+    selected_cols = group_colnames[group]
+
+    def add_weights(elmt):
+        w = []
+        for c in selected_cols:
+            v = elmt[c] if elmt[c] not in (None, np.nan) else 0
+            w.append(float(v))
+        elmt["weights"] = np.array(w)
+        return elmt
+
+    group_ds = dataset.map(add_weights)
+
+
+    def no_identity_global(elmt):
+        s = 0
+        for c in all_identity_cols:
+            v = elmt[c]
+            if v is None or (isinstance(v, float) and np.isnan(v)):
+                continue
+            s += v
+        return s == 0
+
+    global_no_id_ds = group_ds.filter(no_identity_global)
+    id_ds = group_ds.filter(lambda x: sum(x["weights"]) > 0)
+
+    if eval:
+        cols = selected_cols + ["text", "toxicity", "label", "weights", "preds"]
     else:
-        selected_colnames = group_colnames[group]
+        cols = selected_cols + ["text", "toxicity", "label", "weights"]
 
-        def add_weight_array(elmt): 
-            arr = []
-            for c in selected_colnames:
-                v = elmt[c]
-                if v is None:
-                    v = 0
-                elif isinstance(v, float) and np.isnan(v):
-                    v = 0
-                arr.append(v)
-            elmt["weights"] = np.array(arr, dtype=float)
-            return elmt
-        
-        group_ds = dataset.map(add_weight_array)
+    id_ds = id_ds.select_columns(cols)
+    global_no_id_ds = global_no_id_ds.select_columns(cols)
 
-        id_ds = group_ds.filter(lambda x: sum(x["weights"]) > 0)
-        no_id_ds = group_ds.filter(lambda x: sum(x["weights"]) == 0)
-        
-        if eval: # after get_pred
-            selected_colnames += ["text", "toxicity", "label", "weights", "preds"]
-        else:  # before get_pred
-            selected_colnames += ["text", "toxicity", "label", "weights"]
+    return id_ds, global_no_id_ds
 
-        id_ds = id_ds.select_columns(selected_colnames)
-        no_id_ds = no_id_ds.select_columns(selected_colnames)
-    
-        return id_ds, no_id_ds
 
 
 
@@ -173,8 +172,6 @@ def get_pred(check_ds, model_ckpt, return_metric = True):
 
 
 
-
-
 def subgroup_eval(eval_ds, group_name, preprocess, verbose):
     """
     prints evaluation metrics for each subgroups
@@ -184,24 +181,28 @@ def subgroup_eval(eval_ds, group_name, preprocess, verbose):
     preproces : True if input eval_ds needs to be preprocessed
     verbose : print the mterics 
     """
-    
+    all_cols = group_colnames[group_name]
+
     if preprocess: 
         group_ds, no_id_ds = toxic_preprocess(eval_ds, group_name, True)
+        all_cols = group_colnames[group_name] + ["no_id"]
     else:
         group_ds = eval_ds
-
+    # print(group_ds)
     if verbose: 
+        print("=== TOTAL ===")
         print_eval(eval_ds["label"], eval_ds["preds"])
+        print(f"=== {group_name} ===")
+        print_eval(group_ds["label"], group_ds["preds"])
 
     metric_dict = {}
-    all_cols = group_colnames[group_name] + ["no_id"]
 
     for i, col in enumerate(all_cols):
-
-        if i == len(all_cols) - 1: 
+        if preprocess & (col == "no_id"): 
             sub_ds = no_id_ds
             # sub_ds = group_ds.filter(lambda e: torch.sum(torch.tensor(e["weights"])) == 0)
         else:
+            print(i, col)
             sub_ds = group_ds.filter(lambda e: float(e["weights"][i]) >= 0.5)
 
         cf = confusion_matrix(sub_ds["label"], sub_ds["preds"])
@@ -219,7 +220,8 @@ def subgroup_eval(eval_ds, group_name, preprocess, verbose):
                 "recall":   recall,
                 "f1":  f1, 
                 "FPR": fpr, 
-                "TPR" : tpr
+                "TPR" : tpr, 
+                "cf" : [tn, fp, fn, tp]
             }
         
     
@@ -244,15 +246,59 @@ def subgroup_eval(eval_ds, group_name, preprocess, verbose):
 
 
 def get_gap(metric_dict):
-    
-    FPR_list = [] 
-    TPR_list = []
-    for g, m in metric_dict.items():
-        FPR_list.append(m["FPR"])
-        TPR_list.append(m["TPR"])
+    """
+    metric_dict : { group_name: { "FPR": float, "cf": [tn, fp, fn, tp] } }
+    returns: dict of group -> gap, and mean gap.
+    """
 
-    print(f"FPR GAP: {np.max(FPR_list) - np.min(FPR_list):.4f}")
-    print(f"TPR GAP: {np.max(TPR_list) - np.min(TPR_list):.4f}")
+    groups = list(metric_dict.keys())
+
+    if "no_id" in groups:
+        groups.remove("no_id")
+        
+    fpr_gaps = {}
+    tpr_gaps = {}
+
+
+    total_tn = sum(metric_dict[g]["cf"][0] for g in groups)
+    total_fp = sum(metric_dict[g]["cf"][1] for g in groups)
+    total_fn = sum(metric_dict[g]["cf"][2] for g in groups)
+    total_tp = sum(metric_dict[g]["cf"][3] for g in groups)
+
+    for g in groups:
+        tn_g, fp_g, fn_g, tp_g = metric_dict[g]["cf"]
+
+        # FPR_g
+        fpr_g = metric_dict[g]["FPR"]
+        tpr_g = metric_dict[g]["TPR"]
+
+        tn_rest = total_tn - tn_g
+        fp_rest = total_fp - fp_g
+
+        fn_rest = total_fn - fn_g
+        tp_rest = total_tp - tp_g
+
+        # FPR_rest
+        fpr_rest = fp_rest / (fp_rest + tn_rest + 1e-8)
+        tpr_rest = tp_rest / (tp_rest + fn_rest + 1e-8)
+
+        # gap^2
+        gap = (fpr_g - fpr_rest) ** 2
+        fpr_gaps[g] = gap
+
+        gap = (tpr_g - tpr_rest) ** 2
+        tpr_gaps[g] = gap
+
+    # mean_gap = sum(gaps.values()) / len(gaps)
+
+    fpr_gaps = np.array(list(fpr_gaps.values()))
+    tpr_gaps = np.array(list(tpr_gaps.values()))
+
+
+    return {"FPR GAP" : np.sqrt(np.sum(np.pow(fpr_gaps, 2))), "TPR GAP" : np.sqrt(np.sum(np.pow(tpr_gaps, 2)))}
+
+
+
 
 
 
