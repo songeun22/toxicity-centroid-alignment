@@ -1,0 +1,10 @@
+{
+  "csv_path": "datasets/jigsaw/train.csv.gz",
+  "seed": 42,
+  "test_size": 0.1,
+  "valid_size": 0.1,
+  "max_samples": null,
+  "max_length": 128,
+  "model_name": "bert-base-uncased",
+  "identity_threshold": 0.5
+}

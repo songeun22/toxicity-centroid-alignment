@@ -1,0 +1,15 @@
+{
+  "batch_size": 32,
+  "epochs": 1,
+  "lr": 2e-5,
+  "weight_decay": 0.01,
+  "warmup_ratio": 0.1,
+  "lambda_contrast": 0.1,
+  "margin": 0.5,
+  "max_grad_norm": 1.0,
+  "direction_samples": 2000,
+  "num_workers": 0,
+  "fp16": false,
+  "gradient_checkpointing": false,
+  "output_dir": "outputs/cl"
+}
