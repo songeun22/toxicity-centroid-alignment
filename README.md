@@ -8,8 +8,6 @@ Data: [Jigsaw Unintended Bias in Toxicity Classification](https://www.kaggle.com
 
 Identity groups can sit apart in the encoder even on non-toxic comments. The direction between their centroids should be orthogonal to the toxicity direction $v_t = \mu_{\text{toxic}} - \mu_{\text{non-toxic}}$: the piece parallel to $v_t$ is what a linear head can read as toxicity, and the piece perpendicular to $v_t$ is not. Pretrained BERT, before any finetuning, is that picture.
 
-Non-toxic centroids of pretrained BERT. Horizontal is $\cos(c_g, v_t)$. Vertical is that family's leading direction after removing $v_t$; the sign is arbitrary. Both axes use the same scale.
-
 ![Non-toxic centroids of pretrained BERT](docs/pretrained_centroid_plane.png)
 
 > Gender centroids fall on a nearly vertical line, so the direction between them is almost orthogonal to $v_t$. A linear head aligned with toxicity barely separates those groups.  Unlike gender, race and religion do not keep that separation orthogonal to $v_t$. Black and white sit farther along $v_t$ than the other race groups, so more of the gap is the piece a linear head can read as toxicity. Christian and muslim sit toward opposite ends of $v_t$, with the other religions between them, so more of that gap can be read as toxicity.
