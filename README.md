@@ -104,3 +104,10 @@ bash run_scripts/run_eval.sh
 `run_train_cl.sh` and `run_train_ours.sh` run one family after another on the current machine. The baseline is one process. Micro-batches are sized for an 8GB GPU. `grad_accum` keeps the effective batch at 64 for baseline (16×4), contrastive (4×16), and subgroup distance (16×4). Contrastive uses micro-batch 4 because each step holds the anchor and both paired comments. One epoch encodes each training comment once for the baseline, three times for contrastive, and about twice for subgroup distance because that run trains for two epochs. A full Jigsaw train split is on the order of a day per run on one GPU of that size. Set `max_samples` in `configs/data.json` when a shorter run is enough.
 
 `run_eval.sh` reads `GROUP` and compares the three checkpoints for that family. It also writes TAS, both distance matrices, and a t-SNE.
+
+--- 
+
+### References
+
+- Khosla, P., Teterwak, P., Wang, C., Sarna, A., Tian, Y., Isola, P., Maschinot, A., Liu, C., & Krishnan, D. (2020). Supervised Contrastive Learning. *Advances in Neural Information Processing Systems (NeurIPS)*. https://arxiv.org/abs/2004.11362
+- Chi, J., Shand, W., Yu, Y., Chang, K.-W., Zhao, H., & Tian, Y. (2022). Conditional Supervised Contrastive Learning for Fair Text Classification. *Findings of the Association for Computational Linguistics: EMNLP 2022*, 2736–2756. https://arxiv.org/abs/2205.11485
