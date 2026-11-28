@@ -18,6 +18,8 @@ from sklearn.model_selection import train_test_split
 
 from data.identities import ALL_GROUP_COLUMNS
 
+_ROOT = Path(__file__).resolve().parents[1]
+
 
 def prepare_frame(raw, threshold):
     """Keep the columns training and eval need, and drop empty comments."""
@@ -50,12 +52,22 @@ def prepare_frame(raw, threshold):
     return prepared
 
 
-def load_jigsaw(csv_path, threshold):
+def resolve_csv(csv_path):
+    """Path from configs/data.json, relative to the repo root."""
     path = Path(csv_path)
+    if not path.is_absolute():
+        path = _ROOT / path
     if not path.is_file():
         raise FileNotFoundError(
-            f"Jigsaw csv not found at {path}. Set csv_path in configs/data.json."
+            f"Jigsaw csv not found at {path}. "
+            "Download the Kaggle train file to datasets/jigsaw/train.csv.gz, "
+            "or set csv_path in configs/data.json."
         )
+    return path
+
+
+def load_jigsaw(csv_path, threshold):
+    path = resolve_csv(csv_path)
     prepared = prepare_frame(pd.read_csv(path), threshold)
     print(f"Loaded {len(prepared)} comments from {path}")
     return prepared

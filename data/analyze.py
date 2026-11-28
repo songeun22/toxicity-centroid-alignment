@@ -13,7 +13,9 @@ import numpy as np
 import pandas as pd
 
 from data.identities import ALL_GROUP_COLUMNS, GROUP_COLUMNS
+from data.preprocess import resolve_csv
 from tools.plots import plot_cooccurrence, plot_mention_counts, plot_toxicity_rates
+from tools.runtime import run_dir
 
 
 def load_annotated(csv_path):
@@ -94,16 +96,20 @@ def load_json(path):
 def main():
     parser = argparse.ArgumentParser(description="Plot identity base rates. Does not train a model.")
     parser.add_argument("--data-config", default="configs/data.json")
-    parser.add_argument("--output-dir", default="outputs/analysis")
+    parser.add_argument("--output-dir", default=None)
     args = parser.parse_args()
 
     data_cfg = load_json(args.data_config)
     threshold = float(data_cfg["identity_threshold"])
-    print(f"Reading {data_cfg['csv_path']}")
-    frame, annotated = load_annotated(data_cfg["csv_path"])
+    csv_path = resolve_csv(data_cfg["csv_path"])
+    print(f"Reading {csv_path}")
+    frame, annotated = load_annotated(csv_path)
     summary, panels, matrices = summarize(frame, annotated, threshold)
 
-    output_dir = Path(args.output_dir)
+    if args.output_dir:
+        output_dir = Path(args.output_dir)
+    else:
+        output_dir = run_dir("analysis")
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print(

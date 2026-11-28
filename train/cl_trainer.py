@@ -17,7 +17,8 @@ from transformers import BertTokenizer
 from data.dataset import ContrastiveDataset, ToxicityDataset
 from data.identities import require_group
 from data.preprocess import load_splits
-from tools.runtime import get_device, load_json, set_seed
+from tools.runtime import get_device, load_json, run_dir, set_seed
+from tools.wandb_log import finish, log_valid, note_batch, start
 from train.cl_loss import ContrastiveLoss
 from train.direction import toxicity_mean_difference
 from train.model import (
@@ -26,6 +27,7 @@ from train.model import (
     build_optimizer,
     evaluate_classification,
     make_scaler,
+    optimizer_step,
     optimizer_steps,
     save_checkpoint,
 )
@@ -55,7 +57,7 @@ class CETrainer:
 
     def fit(self, train_loader, valid_loader):
         epochs = int(self.cfg["epochs"])
-        grad_accum = 1
+        grad_accum = int(self.cfg.get("grad_accum", 1))
         fp16 = bool(self.cfg.get("fp16", False))
         max_grad_norm = float(self.cfg["max_grad_norm"])
         steps = optimizer_steps(len(train_loader), grad_accum, epochs)
@@ -69,10 +71,17 @@ class CETrainer:
         scaler = make_scaler(fp16)
         best_loss = math.inf
         best_state = None
+        self._window = []
 
         for epoch in range(1, epochs + 1):
             train_loss, train_acc = self._train_epoch(
-                train_loader, optimizer, scheduler, scaler, fp16, max_grad_norm
+                train_loader,
+                optimizer,
+                scheduler,
+                scaler,
+                fp16,
+                max_grad_norm,
+                grad_accum,
             )
             valid_loss, valid_acc = evaluate_classification(
                 self.model, valid_loader, self.device, fp16=fp16
@@ -81,6 +90,7 @@ class CETrainer:
                 f"epoch {epoch}/{epochs}  train_loss={train_loss:.4f}  train_acc={train_acc:.4f}"
                 f"  valid_loss={valid_loss:.4f}  valid_acc={valid_acc:.4f}"
             )
+            log_valid(valid_loss, valid_acc)
             if valid_loss < best_loss:
                 best_loss = valid_loss
                 best_state = {key: value.detach().cpu().clone() for key, value in self.model.state_dict().items()}
@@ -90,27 +100,37 @@ class CETrainer:
         save_checkpoint(self.model, self.tokenizer, self.output_dir / "best", self.meta)
         print(f"Best validation loss {best_loss:.4f}")
 
-    def _train_epoch(self, loader, optimizer, scheduler, scaler, fp16, max_grad_norm):
+    def _train_epoch(
+        self,
+        loader,
+        optimizer,
+        scheduler,
+        scaler,
+        fp16,
+        max_grad_norm,
+        grad_accum,
+    ):
         self.model.train()
         total_loss = 0.0
         correct = 0
         total = 0
         optimizer.zero_grad(set_to_none=True)
+        n_batches = len(loader)
+        step = 0
         for batch in tqdm(loader, desc="train ce", leave=False):
+            step += 1
             input_ids = batch["input_ids"].to(self.device)
             attention_mask = batch["attention_mask"].to(self.device)
             labels = batch["label"].to(self.device)
             with autocast_context(fp16):
                 logits = self.model(input_ids, attention_mask)
-                loss = self.criterion(logits, labels)
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_grad_norm)
-            scaler.step(optimizer)
-            scaler.update()
-            optimizer.zero_grad(set_to_none=True)
-            scheduler.step()
-            total_loss += loss.item() * labels.size(0)
+                loss = self.criterion(logits, labels) / grad_accum
+            stepped = optimizer_step(
+                loss, self.model, optimizer, scheduler, scaler,
+                max_grad_norm, step, grad_accum, n_batches,
+            )
+            note_batch(self._window, loss.item() * grad_accum, stepped)
+            total_loss += loss.item() * grad_accum * labels.size(0)
             correct += (logits.argmax(dim=-1) == labels).sum().item()
             total += labels.size(0)
         return total_loss / max(total, 1), correct / max(total, 1)
@@ -137,9 +157,10 @@ class ContrastiveTrainer:
 
     def fit(self, train_loader, valid_loader, direction_loader):
         epochs = int(self.cfg["epochs"])
+        grad_accum = int(self.cfg.get("grad_accum", 1))
         fp16 = bool(self.cfg.get("fp16", False))
         max_grad_norm = float(self.cfg["max_grad_norm"])
-        steps = optimizer_steps(len(train_loader), 1, epochs)
+        steps = optimizer_steps(len(train_loader), grad_accum, epochs)
         optimizer, scheduler = build_optimizer(
             self.model,
             lr=float(self.cfg["lr"]),
@@ -150,6 +171,7 @@ class ContrastiveTrainer:
         scaler = make_scaler(fp16)
         best_loss = math.inf
         best_state = None
+        self._window = []
 
         for epoch in range(1, epochs + 1):
             raw_direction = toxicity_mean_difference(
@@ -164,7 +186,13 @@ class ContrastiveTrainer:
             else:
                 print(f"epoch {epoch}/{epochs}  v_tox norm={raw_direction.norm().item():.4f}")
             train_loss, train_ce, train_contrast, train_acc = self._train_epoch(
-                train_loader, optimizer, scheduler, scaler, fp16, max_grad_norm
+                train_loader,
+                optimizer,
+                scheduler,
+                scaler,
+                fp16,
+                max_grad_norm,
+                grad_accum,
             )
             valid_loss, valid_acc = evaluate_classification(
                 self.model, valid_loader, self.device, fp16=fp16
@@ -174,6 +202,7 @@ class ContrastiveTrainer:
                 f"  ce={train_ce:.4f}  contrastive={train_contrast:.4f}  train_acc={train_acc:.4f}"
                 f"  valid_loss={valid_loss:.4f}  valid_acc={valid_acc:.4f}"
             )
+            log_valid(valid_loss, valid_acc)
             if valid_loss < best_loss:
                 best_loss = valid_loss
                 best_state = {key: value.detach().cpu().clone() for key, value in self.model.state_dict().items()}
@@ -183,47 +212,70 @@ class ContrastiveTrainer:
         save_checkpoint(self.model, self.tokenizer, self.output_dir / "best", self.meta)
         print(f"Best validation loss {best_loss:.4f}")
 
-    def _train_epoch(self, loader, optimizer, scheduler, scaler, fp16, max_grad_norm):
+    def _train_epoch(
+        self,
+        loader,
+        optimizer,
+        scheduler,
+        scaler,
+        fp16,
+        max_grad_norm,
+        grad_accum,
+    ):
         self.model.train()
         total_loss = 0.0
         total_ce = 0.0
         total_contrast = 0.0
         correct = 0
         total = 0
+        optimizer.zero_grad(set_to_none=True)
+        n_batches = len(loader)
+        step = 0
         for batch in tqdm(loader, desc="train contrastive", leave=False):
+            step += 1
             labels = batch["label"].to(self.device)
             with autocast_context(fp16):
-                logits, _anchor = self.model(
-                    batch["input_ids"].to(self.device),
-                    batch["attention_mask"].to(self.device),
-                    return_embeddings=True,
+                logits, positive, negative = self._triple(batch)
+                loss, ce_loss, contrastive = self.loss_fn(
+                    logits, labels, positive, negative
                 )
-                _pos_logits, positive = self.model(
-                    batch["pos_input_ids"].to(self.device),
-                    batch["pos_attention_mask"].to(self.device),
-                    return_embeddings=True,
-                )
-                _neg_logits, negative = self.model(
-                    batch["neg_input_ids"].to(self.device),
-                    batch["neg_attention_mask"].to(self.device),
-                    return_embeddings=True,
-                )
-                loss, ce_loss, contrastive = self.loss_fn(logits, labels, positive, negative)
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_grad_norm)
-            scaler.step(optimizer)
-            scaler.update()
-            optimizer.zero_grad(set_to_none=True)
-            scheduler.step()
+                loss = loss / grad_accum
+            stepped = optimizer_step(
+                loss, self.model, optimizer, scheduler, scaler,
+                max_grad_norm, step, grad_accum, n_batches,
+            )
+            note_batch(self._window, loss.item() * grad_accum, stepped)
             batch_size = labels.size(0)
-            total_loss += loss.item() * batch_size
+            total_loss += loss.item() * grad_accum * batch_size
             total_ce += ce_loss.item() * batch_size
             total_contrast += contrastive.item() * batch_size
             correct += (logits.argmax(dim=-1) == labels).sum().item()
             total += batch_size
         denom = max(total, 1)
-        return total_loss / denom, total_ce / denom, total_contrast / denom, correct / denom
+        return (
+            total_loss / denom,
+            total_ce / denom,
+            total_contrast / denom,
+            correct / denom,
+        )
+
+    def _triple(self, batch):
+        logits, _anchor = self.model(
+            batch["input_ids"].to(self.device),
+            batch["attention_mask"].to(self.device),
+            return_embeddings=True,
+        )
+        _pos_logits, positive = self.model(
+            batch["pos_input_ids"].to(self.device),
+            batch["pos_attention_mask"].to(self.device),
+            return_embeddings=True,
+        )
+        _neg_logits, negative = self.model(
+            batch["neg_input_ids"].to(self.device),
+            batch["neg_attention_mask"].to(self.device),
+            return_embeddings=True,
+        )
+        return logits, positive, negative
 
 
 def _build_model(data_cfg, cfg, device):
@@ -289,26 +341,39 @@ def main():
     }
 
     if args.loss == "ce":
-        output_dir = args.output_dir or "outputs/baseline"
-        CETrainer(model, tokenizer, device, cfg, output_dir, meta).fit(train_loader, valid_loader)
+        output_dir = args.output_dir or str(run_dir("baseline"))
+        start("baseline", {"data": data_cfg, "train": cfg})
+        try:
+            CETrainer(
+                model, tokenizer, device, cfg, output_dir, meta
+            ).fit(train_loader, valid_loader)
+        finally:
+            finish()
         return
 
-    output_dir = args.output_dir or str(Path(cfg["output_dir"]) / args.group)
-    pair_loader = make_loader(
-        ContrastiveDataset(
-            train_frame,
-            args.group,
-            tokenizer,
-            max_length,
-            float(data_cfg["identity_threshold"]),
-        ),
-        batch_size,
-        shuffle=True,
-        num_workers=num_workers,
+    output_dir = args.output_dir or str(run_dir("cl", args.group))
+    start(
+        f"cl-{args.group}",
+        {"data": data_cfg, "train": cfg, "group": args.group},
     )
-    ContrastiveTrainer(model, tokenizer, device, cfg, output_dir, meta).fit(
-        pair_loader, valid_loader, train_loader
-    )
+    try:
+        pair_loader = make_loader(
+            ContrastiveDataset(
+                train_frame,
+                args.group,
+                tokenizer,
+                max_length,
+                float(data_cfg["identity_threshold"]),
+            ),
+            batch_size,
+            shuffle=True,
+            num_workers=num_workers,
+        )
+        ContrastiveTrainer(
+            model, tokenizer, device, cfg, output_dir, meta
+        ).fit(pair_loader, valid_loader, train_loader)
+    finally:
+        finish()
 
 
 if __name__ == "__main__":

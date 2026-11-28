@@ -60,8 +60,41 @@ def optimizer_steps(n_batches, grad_accum, epochs):
     return per_epoch * epochs
 
 
+def optimizer_step(
+    loss,
+    model,
+    optimizer,
+    scheduler,
+    scaler,
+    max_grad_norm,
+    step,
+    grad_accum,
+    n_batches,
+):
+    """Backward every batch. Step every grad_accum batches, and on the last.
+
+    Returns (grad_norm, lr) when the optimizer steps. grad_norm is the
+    global L2 before the step. lr is the rate that step used.
+    """
+    scaler.scale(loss).backward()
+    if step % grad_accum != 0 and step != n_batches:
+        return None
+    scaler.unscale_(optimizer)
+    grad_norm = torch.nn.utils.clip_grad_norm_(
+        model.parameters(), max_grad_norm
+    )
+    lr = optimizer.param_groups[0]["lr"]
+    scaler.step(optimizer)
+    scaler.update()
+    optimizer.zero_grad(set_to_none=True)
+    scheduler.step()
+    return float(grad_norm), float(lr)
+
+
 @torch.no_grad()
-def evaluate_classification(model, loader, device, fp16=False):
+def evaluate_classification(
+    model, loader, device, fp16=False, return_predictions=False
+):
     """Mean cross-entropy and accuracy. Does not read a test loader."""
     was_training = model.training
     model.eval()
@@ -69,6 +102,7 @@ def evaluate_classification(model, loader, device, fp16=False):
     total_loss = 0.0
     correct = 0
     total = 0
+    predicted = []
     for batch in loader:
         input_ids = batch["input_ids"].to(device)
         attention_mask = batch["attention_mask"].to(device)
@@ -76,11 +110,21 @@ def evaluate_classification(model, loader, device, fp16=False):
         with autocast_context(fp16):
             logits = model(input_ids, attention_mask)
             total_loss += criterion(logits, labels).item()
-        correct += (logits.argmax(dim=-1) == labels).sum().item()
+        chosen = logits.argmax(dim=-1)
+        correct += (chosen == labels).sum().item()
         total += labels.size(0)
+        if return_predictions:
+            predicted.append(chosen.detach().cpu())
     if was_training:
         model.train()
-    return total_loss / max(total, 1), correct / max(total, 1)
+    loss = total_loss / max(total, 1)
+    accuracy = correct / max(total, 1)
+    if not return_predictions:
+        return loss, accuracy
+    if not predicted:
+        empty = torch.zeros(0, dtype=torch.long)
+        return loss, accuracy, empty.numpy()
+    return loss, accuracy, torch.cat(predicted).numpy()
 
 
 def save_checkpoint(model, tokenizer, path, meta):

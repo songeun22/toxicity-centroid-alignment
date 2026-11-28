@@ -12,12 +12,36 @@ from eval.predict import predict_labels
 from tools.plots import (
     plot_distance_matrix,
     plot_fairness_comparison,
+    plot_method_summary,
     plot_pairwise_fpr,
     plot_subgroup_metrics,
     plot_tsne,
 )
-from tools.runtime import get_device, load_json
+from tools.runtime import get_device, load_json, run_dir
 from train.model import load_checkpoint
+
+
+def _format_tas(mapping):
+    if not mapping:
+        return "{}"
+    body = ", ".join(f"{key}={value:.3f}" for key, value in mapping.items())
+    return "{" + body + "}"
+
+
+def _plot_geometry(geometry, name, output_dir):
+    if len(geometry["groups"]) >= 2:
+        plot_distance_matrix(
+            geometry["distance"],
+            geometry["groups"],
+            output_dir / f"{name}_distance.png",
+        )
+    nontoxic = geometry["nontoxic"]
+    if len(nontoxic["groups"]) >= 2:
+        plot_distance_matrix(
+            nontoxic["distance"],
+            nontoxic["groups"],
+            output_dir / f"{name}_distance_nontoxic.png",
+        )
 
 
 def parse_checkpoint(item):
@@ -55,7 +79,7 @@ def main():
     _train, _valid, test_frame = load_splits(data_cfg)
     print(f"Evaluating on the held-out test split, n={len(test_frame)}, group={args.group}.")
 
-    output_dir = Path(args.output_dir or f"outputs/eval/{args.group}")
+    output_dir = Path(args.output_dir or run_dir("eval", args.group))
     output_dir.mkdir(parents=True, exist_ok=True)
     threshold = float(data_cfg["identity_threshold"])
     reports = {}
@@ -88,12 +112,7 @@ def main():
             )
             geometry = geometry_report(embeddings, embedded, args.group)
             (output_dir / f"{name}_geometry.json").write_text(json.dumps(geometry, indent=2))
-            plot_distance_matrix(
-                geometry["distance"],
-                geometry["groups"],
-                output_dir / f"{name}_distance.png",
-                title=f"{name} pairwise distance ({args.group})",
-            )
+            _plot_geometry(geometry, name, output_dir)
             plot_tsne(
                 embeddings,
                 embedded["label"].to_numpy(),
@@ -103,7 +122,8 @@ def main():
             )
             print(
                 f"  v_tox norm={geometry['v_tox_norm']:.4f}"
-                f"  TAS={{{', '.join(f'{k}={v:.3f}' for k, v in geometry['tas'].items())}}}"
+                f"  TAS={_format_tas(geometry['tas'])}"
+                f"  TAS_nontoxic={_format_tas(geometry['nontoxic']['tas'])}"
             )
 
     names = list(reports)
@@ -111,6 +131,7 @@ def main():
         plot_subgroup_metrics(reports, args.group, output_dir / "subgroup_metrics.png")
         plot_fairness_comparison(reports, args.group, output_dir / "fairness.png")
         plot_pairwise_fpr(reports, args.group, output_dir / "fpr_pairwise.png")
+        plot_method_summary(reports, output_dir / "method_summary.png")
         print(f"Wrote comparison plots under {output_dir}")
 
 

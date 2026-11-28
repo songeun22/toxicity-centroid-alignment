@@ -1,5 +1,6 @@
 {
-  "batch_size": 32,
+  "batch_size": 4,
+  "grad_accum": 16,
   "epochs": 1,
   "lr": 2e-5,
   "weight_decay": 0.01,
@@ -9,7 +10,6 @@
   "max_grad_norm": 1.0,
   "direction_samples": 2000,
   "num_workers": 0,
-  "fp16": false,
-  "gradient_checkpointing": false,
-  "output_dir": "outputs/cl"
+  "fp16": true,
+  "gradient_checkpointing": true
 }

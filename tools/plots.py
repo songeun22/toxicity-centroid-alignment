@@ -12,7 +12,17 @@ import seaborn as sns
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import MultipleLocator, ScalarFormatter
 
-from tools.theme import CMAP_DIVERGING, CMAP_SEQUENTIAL, RAMP, apply_theme, display_name, group_color, method_palette
+from data.identities import GROUP_COLUMNS
+from tools.theme import (
+    CMAP_DIVERGING,
+    CMAP_SEQUENTIAL,
+    RAMP,
+    apply_theme,
+    display_name,
+    group_color,
+    method_color,
+    method_palette,
+)
 
 apply_theme()
 
@@ -138,7 +148,15 @@ def plot_subgroup_metrics(reports, group, path):
         for index, name in enumerate(names):
             values = [reports[name]["subgroup"][group_name][metric] for group_name in order]
             offset = (index - (len(names) - 1) / 2) * width
-            axis.bar(x + offset, values, width * 0.92, label=name, color=colors[index], linewidth=0)
+            axis.bar(
+                x + offset,
+                values,
+                width * 0.92,
+                label=name,
+                color=colors[index],
+                edgecolor="black",
+                linewidth=0.6,
+            )
         axis.set_ylabel(metric)
         axis.set_xticks(x)
         axis.set_xticklabels([display_name(name) for name in order], rotation=40, ha="right")
@@ -166,7 +184,15 @@ def plot_fairness_comparison(reports, group, path):
         for index, name in enumerate(names):
             values = [reports[name]["fairness"][key] for key in keys]
             offset = (index - (len(names) - 1) / 2) * width
-            axis.bar(x + offset, values, width * 0.92, label=name, color=colors[index], linewidth=0)
+            axis.bar(
+                x + offset,
+                values,
+                width * 0.92,
+                label=name,
+                color=colors[index],
+                edgecolor="black",
+                linewidth=0.6,
+            )
         axis.set_xticks(x)
         axis.set_xticklabels(keys)
         axis.set_ylim(bottom=0)
@@ -295,25 +321,20 @@ def _horizontal_panels(panels, value_key, path, xlabel, reference=None, as_perce
     save_figure(fig, path)
 
 
-def plot_tsne(embeddings, labels, toxicity, path, seed=42, max_points=2000):
-    """PCA to 50, then cosine t-SNE. At most max_points rows, matching the old sample."""
+def _tsne_coordinates(embeddings, seed, max_points):
+    """PCA to 50, then cosine t-SNE. At most max_points rows."""
     from sklearn.decomposition import PCA
     from sklearn.manifold import TSNE
 
     embeddings = np.asarray(embeddings)
-    labels = np.asarray(labels)
-    toxicity = np.asarray(toxicity, dtype=float)
     count = len(embeddings)
     if count < 4:
-        print(f"Skip t-SNE, only {count} embeddings.")
-        return
+        return None, None
     generator = np.random.default_rng(seed)
     chosen = np.arange(count)
     if count > max_points:
         chosen = np.sort(generator.choice(count, size=max_points, replace=False))
     points = embeddings[chosen]
-    label_sample = labels[chosen]
-    toxicity_sample = toxicity[chosen]
     components = min(50, points.shape[0] - 1, points.shape[1])
     reduced = PCA(n_components=components, random_state=seed).fit_transform(points)
     init = PCA(n_components=2, random_state=seed).fit_transform(reduced)
@@ -327,6 +348,26 @@ def plot_tsne(embeddings, labels, toxicity, path, seed=42, max_points=2000):
         random_state=seed,
         learning_rate="auto",
     ).fit_transform(reduced)
+    return coordinates, chosen
+
+
+def _legend_order(names):
+    present = set(np.asarray(names).tolist())
+    ordered = [column for columns in GROUP_COLUMNS.values() for column in columns]
+    ordered.append("no_identity")
+    return [name for name in ordered if name in present]
+
+
+def plot_tsne(embeddings, labels, toxicity, path, seed=42, max_points=2000):
+    """PCA to 50, then cosine t-SNE. At most max_points rows, matching the old sample."""
+    coordinates, chosen = _tsne_coordinates(embeddings, seed, max_points)
+    if coordinates is None:
+        print(f"Skip t-SNE, only {len(embeddings)} embeddings.")
+        return
+    labels = np.asarray(labels)
+    toxicity = np.asarray(toxicity, dtype=float)
+    label_sample = labels[chosen]
+    toxicity_sample = toxicity[chosen]
 
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.6))
     toxic = label_sample == 1
@@ -357,6 +398,43 @@ def plot_tsne(embeddings, labels, toxicity, path, seed=42, max_points=2000):
         compact_ticks(axis, "x")
         compact_ticks(axis, "y")
         frame_axis(axis)
+    fig.tight_layout()
+    save_figure(fig, path)
+
+
+def plot_tsne_groups(embeddings, names, path, seed=42, max_points=2000):
+    """Same t-SNE, one color per identity. names aligns with rows."""
+    coordinates, chosen = _tsne_coordinates(embeddings, seed, max_points)
+    if coordinates is None:
+        print(f"Skip t-SNE, only {len(embeddings)} embeddings.")
+        return
+    names = np.asarray(names)[chosen]
+    fig, axis = plt.subplots(figsize=(5.6, 4.4))
+    order = _legend_order(names)
+    for name in order:
+        mask = names == name
+        axis.scatter(
+            coordinates[mask, 0],
+            coordinates[mask, 1],
+            s=10,
+            c=group_color(str(name)),
+            linewidths=0,
+            alpha=0.85,
+            label=display_name(str(name)),
+            rasterized=True,
+        )
+    axis.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.16),
+        ncol=min(4, len(order)),
+        frameon=False,
+    )
+    axis.set_xlabel("t-SNE 1")
+    axis.set_ylabel("t-SNE 2")
+    axis.set_aspect("equal", adjustable="datalim")
+    compact_ticks(axis, "x")
+    compact_ticks(axis, "y")
+    frame_axis(axis)
     fig.tight_layout()
     save_figure(fig, path)
 
@@ -406,5 +484,249 @@ def plot_cooccurrence(matrices, path):
         axis.tick_params(axis="x", rotation=35)
         frame_axis(axis)
         _style_colorbar(axis)
+    fig.tight_layout()
+    save_figure(fig, path)
+
+
+def _summary_value(report, *keys):
+    cursor = report
+    for key in keys:
+        cursor = cursor[key]
+    return float(cursor)
+
+
+def plot_method_summary(reports, path):
+    """Accuracy and FPR gap, one outlined bar per method."""
+    preferred = ("baseline", "cl", "ours")
+    names = [name for name in preferred if name in reports]
+    names.extend(name for name in reports if name not in names)
+    if len(names) < 2:
+        return
+    if any(reports[name]["fairness"] is None for name in names):
+        return
+    colors = method_palette(names)
+    panels = (
+        ("accuracy", ("overall", "accuracy")),
+        ("FPR gap", ("fairness", "FPR_gap")),
+    )
+    fig, axes = plt.subplots(1, 2, figsize=(6.4, 3.2))
+    x = np.arange(len(names))
+    labels = [display_name(name) for name in names]
+    for axis, (ylabel, keys) in zip(axes, panels):
+        values = [_summary_value(reports[name], *keys) for name in names]
+        axis.bar(
+            x,
+            values,
+            width=0.62,
+            color=colors,
+            edgecolor="black",
+            linewidth=0.6,
+        )
+        axis.set_ylabel(ylabel)
+        axis.set_xticks(x)
+        axis.set_xticklabels(labels)
+        axis.set_ylim(bottom=0)
+        compact_ticks(axis, "y")
+        frame_axis(axis)
+    fig.tight_layout()
+    save_figure(fig, path)
+
+
+def _residual_distance(tas, distance):
+    """Chord length of unit centroids after removing the v_t component."""
+    values = np.asarray(tas, dtype=float)
+    chord = np.asarray(distance, dtype=float)
+    gap = values[:, None] - values[None, :]
+    squared = np.clip(chord ** 2 - gap ** 2, 0.0, None)
+    return np.sqrt(squared)
+
+
+def _leading_axis(distance):
+    """Classical MDS, one axis. The largest |coordinate| is positive."""
+    size = distance.shape[0]
+    if size < 2:
+        return np.zeros(size)
+    squared = np.square(np.asarray(distance, dtype=float))
+    center = np.eye(size) - np.ones((size, size)) / size
+    gram = -0.5 * center @ squared @ center
+    gram = 0.5 * (gram + gram.T)
+    values, vectors = np.linalg.eigh(gram)
+    index = int(np.argmax(values))
+    scale = np.sqrt(max(float(values[index]), 0.0))
+    coordinate = vectors[:, index] * scale
+    peak = int(np.argmax(np.abs(coordinate)))
+    if coordinate[peak] < 0:
+        coordinate = -coordinate
+    return coordinate
+
+
+def _plane_points(payload):
+    names = list(payload["groups"])
+    tas = np.array(
+        [payload["tas"][name] for name in names], dtype=float,
+    )
+    residual = _residual_distance(tas, payload["distance"])
+    return names, tas, _leading_axis(residual)
+
+
+def _plane_label(name):
+    text = display_name(name)
+    if " or " in text:
+        return text.replace(" or ", "\nor ")
+    return text
+
+
+def _shared_plane_limits(points):
+    xs = np.concatenate([item[1] for item in points])
+    ys = np.concatenate([item[2] for item in points])
+    x_span = max(float(xs.max() - xs.min()), 1e-3)
+    y_span = max(float(ys.max() - ys.min()), 1e-3)
+    return (
+        (float(xs.min() - 0.12 * x_span), float(xs.max() + 0.55 * x_span)),
+        (float(ys.min() - 0.18 * y_span), float(ys.max() + 0.18 * y_span)),
+    )
+
+
+def _draw_plane(axis, family, names, xs, ys, xlim, ylim):
+    for name, x, y in zip(names, xs, ys):
+        axis.scatter(
+            x, y, s=42, color=group_color(name),
+            edgecolors="black", linewidths=0.6, zorder=3,
+        )
+        axis.annotate(
+            _plane_label(name),
+            (x, y),
+            textcoords="offset points",
+            xytext=(4, 0),
+            va="center",
+            ha="left",
+            fontsize=7.5,
+            color="black",
+            zorder=4,
+        )
+    axis.set_xlim(*xlim)
+    axis.set_ylim(*ylim)
+    axis.set_aspect("equal", adjustable="box")
+    axis.set_xlabel(r"$\cos(c_g, v_t)$")
+    axis.text(
+        0.04, 0.96, family,
+        transform=axis.transAxes,
+        ha="left", va="top", fontsize=10, color="black",
+    )
+    compact_ticks(axis, "x")
+    compact_ticks(axis, "y")
+    frame_axis(axis)
+
+
+def plot_centroid_plane(families, path):
+    """Non-toxic centroids. x is TAS, y is the leading orthogonal axis.
+
+    families is (name, nontoxic dict with groups, tas, distance).
+    Limits are shared so a gap is the same length in every panel.
+    """
+    points = [_plane_points(payload) for _family, payload in families]
+    xlim, ylim = _shared_plane_limits(points)
+    fig, axes = plt.subplots(
+        1, len(families), figsize=(2.7 * len(families), 3.6),
+    )
+    if len(families) == 1:
+        axes = [axes]
+    for axis, (family, _payload), (names, xs, ys) in zip(
+        axes, families, points,
+    ):
+        _draw_plane(axis, family, names, xs, ys, xlim, ylim)
+    axes[0].set_ylabel(r"orthogonal to $v_t$")
+    fig.tight_layout()
+    save_figure(fig, path)
+
+
+def plot_pretrained_tas(families, path):
+    """Non-toxic centroid TAS. Each family is a row of dots on v_t."""
+    fig, axes = plt.subplots(
+        len(families),
+        1,
+        figsize=(6.2, 1.55 * len(families)),
+        sharex=True,
+    )
+    if len(families) == 1:
+        axes = [axes]
+    for axis, (family, mapping) in zip(axes, families):
+        names = list(mapping)
+        for index, name in enumerate(names):
+            axis.scatter(
+                mapping[name],
+                index,
+                s=42,
+                color=group_color(name),
+                edgecolors="black",
+                linewidths=0.6,
+                zorder=3,
+            )
+        axis.set_yticks(range(len(names)))
+        axis.set_yticklabels([display_name(name) for name in names])
+        axis.set_ylabel(family)
+        axis.set_ylim(-0.6, len(names) - 0.4)
+        compact_ticks(axis, "x")
+        frame_axis(axis)
+    axes[-1].set_xlabel(r"TAS  $\cos(c_g, v_t)$")
+    axes[-1].set_xlim(left=0)
+    fig.tight_layout()
+    save_figure(fig, path)
+
+
+def plot_pretrained_tas_bars(families, path):
+    """Non-toxic TAS, one panel per family. Fill is the group color."""
+    fig, axes = plt.subplots(1, len(families), figsize=(3.1 * len(families), 3.3))
+    if len(families) == 1:
+        axes = [axes]
+    for axis, (family, mapping) in zip(axes, families):
+        names = list(mapping)
+        values = [mapping[name] for name in names]
+        colors = [group_color(name) for name in names]
+        x = np.arange(len(names))
+        axis.bar(
+            x,
+            values,
+            width=0.72,
+            color=colors,
+            edgecolor="black",
+            linewidth=0.6,
+        )
+        axis.set_ylabel("TAS")
+        axis.set_xticks(x)
+        axis.set_xticklabels(
+            [display_name(name) for name in names],
+            rotation=40,
+            ha="right",
+        )
+        axis.set_ylim(bottom=0)
+        compact_ticks(axis, "y")
+        frame_axis(axis)
+    fig.tight_layout()
+    save_figure(fig, path)
+
+
+def plot_valid_loss_time(series, path):
+    """series items are (label, hours, losses). Color follows the method."""
+    if not series:
+        return
+    fig, axis = plt.subplots(figsize=(6.2, 3.4))
+    for label, hours, losses in series:
+        color = method_color(label.split()[0]) or RAMP[3]
+        axis.plot(
+            hours,
+            losses,
+            color=color,
+            marker="o",
+            markersize=5.5,
+            markeredgecolor="black",
+            markeredgewidth=0.6,
+            label=label,
+        )
+    axis.set_xlabel("hours")
+    axis.set_ylabel("valid loss")
+    axis.legend(loc="best")
+    compact_ticks(axis, "y")
+    frame_axis(axis)
     fig.tight_layout()
     save_figure(fig, path)
