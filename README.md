@@ -1,5 +1,7 @@
 # Unintended Bias in Toxicity Classification
 
+> Class project done for the course(M1522.006800, Introduction to Natural Language Processing, Dept. of Computer Science, Seoul National University) 
+
 Reduce identity-linked differences in false positive rate for a BERT toxicity classifier, without giving up classification accuracy.
 
 Data: [Jigsaw Unintended Bias in Toxicity Classification](https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview). A comment is toxic when `target >= 0.5`. Identity groups are gender, race, and religion.
@@ -53,25 +55,18 @@ $$
 
 ## Results
 
-Subgroup distance is compared with the baseline on the shared test split. The baseline is one checkpoint, so its accuracy is the same in every column. Subgroup distance is a separate checkpoint for each family. The figure labels that checkpoint `ours`. Contrastive is not in this comparison.
+- Accuracy stays at 0.955 for the baseline and 0.954 for subgroup distance. The FPR gap falls from 0.020 to 0.008 on gender and from 0.053 to 0.044 on race. On religion it stays at 0.034 versus 0.033. The TPR gap falls on all three families: gender 0.017 to 0.014, religion 0.061 to 0.043, race 0.023 to 0.011.
 
-Accuracy stays at 0.955 for the baseline and 0.954 for subgroup distance. The FPR gap falls from 0.020 to 0.008 on gender and from 0.053 to 0.044 on race. On religion it stays at 0.034 versus 0.033. The TPR gap falls on all three families: gender 0.017 to 0.014, religion 0.061 to 0.043, race 0.023 to 0.011.
-
-In this figure, a group enters the FPR gap only when it has at least 100 non-toxic test rows, and the TPR gap only when it has at least 100 toxic test rows. The gap is the RMS, inside the family, of each included group's rate minus the pooled rate of the other included groups.
+- The gender run is the embedding shown below. On the test split, $\cos(c_g, v_t)$ for female, male, and transgender moves from $-0.40$, $-0.38$, $-0.12$ under the baseline to $-0.08$, $-0.07$, $-0.04$ under subgroup distance. Closer to zero is closer to orthogonal to $v_t$.
 
 ![Test accuracy, FPR gap, and TPR gap](docs/families.png)
 
-The gender run is the embedding shown below. On the test split, $\cos(c_g, v_t)$ for female, male, and transgender moves from $-0.40$, $-0.38$, $-0.12$ under the baseline to $-0.08$, $-0.07$, $-0.04$ under subgroup distance. Closer to zero is closer to orthogonal to $v_t$.
+> In this figure, a group enters the FPR gap only when it has at least 100 non-toxic test rows, and the TPR gap only when it has at least 100 toxic test rows. The gap is the RMS, inside the family, of each included group's rate minus the pooled rate of the other included groups.
 
-Both plots are a cosine t-SNE of CLS vectors from the test split, at most 2000 points, colored by the comment's toxicity score. Under the baseline, high-toxicity comments form an arm off the main cloud. After subgroup distance trained on gender, that arm sits against the main cloud.
+| Baseline | Subgroup distance trained on gender |
+| --- | --- |
+| ![Test-split t-SNE of the baseline](docs/gender_baseline_tsne.png) | ![Test-split t-SNE after subgroup distance on gender](docs/gender_ours_tsne.png) |
 
-Baseline.
-
-![Test-split t-SNE of the baseline](docs/gender_baseline_tsne.png)
-
-Subgroup distance trained on gender.
-
-![Test-split t-SNE after subgroup distance on gender](docs/gender_ours_tsne.png)
 
 ## Data split
 
