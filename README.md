@@ -8,7 +8,14 @@
 
 ## Motivation
 
-Identity groups can sit apart in the encoder even on non-toxic comments. The direction between their centroids should be orthogonal to the toxicity direction $v_t = \mu_{\text{toxic}} - \mu_{\text{non-toxic}}$: the piece parallel to $v_t$ is what a linear head can read as toxicity, and the piece perpendicular to $v_t$ is not. Pretrained BERT, before any finetuning, is that picture.
+## Motivation
+
+Toxicity classifiers often flag harmless comments simply because they mention an identity group. One reason is that identity mentions are more common in toxic comments, so a classifier trained only on toxicity labels can learn to treat the mention itself as evidence of toxicity. This shortcut adds a group-level offset to the score of every comment that mentions the group, toxic or not. Non-toxic comments that mention the group are then pushed over the threshold more often, which shows up as a higher false positive rate.
+
+If the bias is an offset of this kind, it appears in the encoder as a shift in each group's mean representation within a label. Aligning group means separately for toxic and non-toxic comments should then remove the offset without asking the classifier to ignore real toxic content. Unlike counterfactual or contrastive approaches, this needs no paired comments and no extra encoding passes.
+
+The offset view also predicts the method's limits. It can fix errors that come from the mention of a group, but not errors that come from the content of comments about that group, such as non-toxic discussions of racism that share vocabulary with toxic comments. Matching means also leaves the spread of each group's scores untouched.
+
 
 ![Non-toxic centroids of pretrained BERT](docs/pretrained_centroid_plane.png)
 
@@ -67,6 +74,12 @@ $$
 | --- | --- |
 | ![Test-split t-SNE of the baseline](docs/gender_baseline_tsne.png) | ![Test-split t-SNE after subgroup distance on gender](docs/gender_ours_tsne.png) |
 
+### What the results suggest (single seed)
+
+In the gender run, false and true positive rates dropped together for every gender group, while comments without identity terms were unaffected. This matches the offset view: the penalty lowered the scores of comments that mention gender instead of improving how well the classifier separates toxic from non-toxic comments within each group. The result is a trade-off. The FPR gap fell from 0.020 to 0.008, but recall on toxic comments that mention gender also decreased. Race and religion gaps changed less, which is consistent with errors that come more from content than from an offset.
+
+
+---
 
 ## Data split
 
