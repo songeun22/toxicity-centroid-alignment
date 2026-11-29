@@ -2,9 +2,9 @@
 
 > Class project done for the course(M1522.006800, Introduction to Natural Language Processing, Dept. of Computer Science, Seoul National University) 
 
-Reduce identity-linked differences in false positive rate for a BERT toxicity classifier, without giving up classification accuracy.
+**TL;DR** Reduce identity-linked differences in false positive rate for a BERT toxicity classifier, without giving up classification accuracy.
 
-Data: [Jigsaw Unintended Bias in Toxicity Classification](https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview). A comment is toxic when `target >= 0.5`. Identity groups are gender, race, and religion.
+**Data** [Jigsaw Unintended Bias in Toxicity Classification](https://www.kaggle.com/competitions/jigsaw-unintended-bias-in-toxicity-classification/overview). A comment is toxic when `target >= 0.5`. Identity groups are gender, race, and religion.
 
 ## Motivation
 
