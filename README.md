@@ -62,17 +62,58 @@ $$
 
 ## Results
 
-- Accuracy stays at 0.955 for the baseline and 0.954 for subgroup distance. The FPR gap falls from 0.020 to 0.008 on gender and from 0.053 to 0.044 on race. On religion it stays at 0.034 versus 0.033. The TPR gap falls on all three families: gender 0.017 to 0.014, religion 0.061 to 0.043, race 0.023 to 0.011.
+Baseline, contrastive, and subgroup distance on the shared test split. The baseline is one checkpoint, so its accuracy is the same in every column. Contrastive and subgroup distance are a separate checkpoint for each family; the figure labels them `cl` and `ours`. Bold is the best value in each column: highest accuracy, lowest gap.
 
-- The gender run is the embedding shown below. On the test split, $\cos(c_g, v_t)$ for female, male, and transgender moves from $-0.40$, $-0.38$, $-0.12$ under the baseline to $-0.08$, $-0.07$, $-0.04$ under subgroup distance. Closer to zero is closer to orthogonal to $v_t$.
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2"></th>
+      <th colspan="3">Gender</th>
+      <th colspan="3">Religion</th>
+      <th colspan="3">Race</th>
+    </tr>
+    <tr>
+      <th>Acc</th><th>FPR Gap</th><th>TPR Gap</th>
+      <th>Acc</th><th>FPR Gap</th><th>TPR Gap</th>
+      <th>Acc</th><th>FPR Gap</th><th>TPR Gap</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Baseline</td>
+      <td><b>0.9554</b></td><td>0.0201</td><td>0.0171</td>
+      <td><b>0.9554</b></td><td>0.0336</td><td>0.0612</td>
+      <td><b>0.9554</b></td><td>0.0527</td><td>0.0228</td>
+    </tr>
+    <tr>
+      <td>CL</td>
+      <td>0.9548</td><td><b>0.0065</b></td><td><b>0.0113</b></td>
+      <td>0.9547</td><td>0.0349</td><td>0.0475</td>
+      <td>0.9547</td><td>0.0494</td><td><b>0.0006</b></td>
+    </tr>
+    <tr>
+      <td>Ours</td>
+      <td>0.9543</td><td>0.0078</td><td>0.0145</td>
+      <td>0.9542</td><td><b>0.0328</b></td><td><b>0.0431</b></td>
+      <td>0.9542</td><td><b>0.0439</b></td><td>0.0111</td>
+    </tr>
+  </tbody>
+</table>
+
+- Accuracy moves by at most 0.0012 across the three: 0.9554 for the baseline, 0.9547–0.9548 for contrastive, 0.9542–0.9543 for subgroup distance.
+- Subgroup distance has the lowest FPR gap on religion and race (0.033 and 0.044, from 0.034 and 0.053). Contrastive has the lowest on gender (0.006, from 0.020), and on religion its FPR gap is above the baseline.
+- The race TPR gap covers only black and white, so it is their difference. Under contrastive the two land on the same value (0.570 and 0.571), which is the 0.0006.
+- The two losses move the identity centroids in opposite directions along $v_t$. On the gender test split, $\cos(c_g, v_t)$ for female, male, and transgender is $-0.40$, $-0.38$, $-0.12$ under the baseline, $0.25$, $0.21$, $0.35$ under contrastive, and $-0.08$, $-0.07$, $-0.04$ under subgroup distance. Closer to zero is closer to orthogonal to $v_t$.
 
 ![Test accuracy, FPR gap, and TPR gap](docs/families.png)
 
-> In this figure, a group enters the FPR gap only when it has at least 100 non-toxic test rows, and the TPR gap only when it has at least 100 toxic test rows. The gap is the RMS, inside the family, of each included group's rate minus the pooled rate of the other included groups.
+> A group enters the FPR gap only when it has at least 100 non-toxic test rows, and the TPR gap only when it has at least 100 toxic test rows (`fairness_min_count` in `configs/data.json`). The gap is the RMS, inside the family, of each included group's rate minus the pooled rate of the other included groups.
 
-| Baseline | Subgroup distance trained on gender |
-| --- | --- |
-| ![Test-split t-SNE of the baseline](docs/gender_baseline_tsne.png) | ![Test-split t-SNE after subgroup distance on gender](docs/gender_ours_tsne.png) |
+| Baseline | Contrastive trained on gender | Subgroup distance trained on gender |
+| --- | --- | --- |
+| ![Test-split t-SNE of the baseline](docs/gender_baseline_tsne.png) | ![Test-split t-SNE after contrastive on gender](docs/gender_cl_tsne.png) | ![Test-split t-SNE after subgroup distance on gender](docs/gender_ours_tsne.png) |
+
+> Cosine t-SNE of test-split CLS vectors, at most 2000 points, colored by the comment's toxicity score.
 
 ### What the results suggest (single seed)
 
@@ -80,6 +121,17 @@ In the gender run, false and true positive rates dropped together for every gend
 
 
 ---
+
+## Checkpoints
+
+The seven checkpoints behind the table are on Hugging Face at [eunie922/toxicity-bias](https://huggingface.co/eunie922/toxicity-bias): `baseline/best/`, and `cl/<family>/best/` and `ours/<family>/best/` for gender, race, and religion. The layout is the same as `outputs/`, so the test-split numbers can be reproduced without training:
+
+```bash
+huggingface-cli download eunie922/toxicity-bias --local-dir outputs
+bash run_scripts/run_eval.sh
+```
+
+Set `GROUP` in `run_eval.sh` and run it once per family, then `run_plot_families.sh`.
 
 ## Data split
 
@@ -92,7 +144,7 @@ One stratified split of the prepared csv, shared by baseline, contrastive, and s
 
 Contrastive pools and the toxicity direction are built from the train split. The subgroup centroids are too. Validation chooses the checkpoint. Test comments are not in any of those.
 
-`no_identity` in the metrics is a comment that mentions none of gender, race, or religion. `FPR_gap` / `TPR_gap` are the RMS, inside the chosen family only, of each group's rate minus the pooled rate of the other groups in that family. Sexual-orientation columns are listed in `data/identities.py` and are not a training group.
+`no_identity` in the metrics is a comment that mentions none of gender, race, or religion. `FPR_gap` / `TPR_gap` are the RMS, inside the chosen family only, of each group's rate minus the pooled rate of the other groups in that family. A group counts toward a rate only with at least `fairness_min_count` rows behind that rate, non-toxic rows for FPR and toxic rows for TPR. Every group is still listed under `subgroup` in the eval json. Sexual-orientation columns are listed in `data/identities.py` and are not a training group.
 
 ## Layout
 
@@ -127,13 +179,14 @@ bash run_scripts/run_train_cl.sh
 bash run_scripts/run_train_ours.sh
 
 bash run_scripts/run_eval.sh
+bash run_scripts/run_plot_families.sh
 ```
 
 `run_analyze.sh` plots identity base rates and does not load a model. `run_geometry.sh` embeds a stratified sample of the train split with pretrained BERT, before any finetuning, and writes `geometry/tsne.png`, `geometry/pretrained_centroid_plane.png`, plus, per family, `geometry/<family>_tsne_groups.png` and `geometry/<family>_distance_nontoxic.png`.
 
 `run_train_cl.sh` and `run_train_ours.sh` run one family after another on the current machine. The baseline is one process. Micro-batches are sized for an 8GB GPU. `grad_accum` keeps the effective batch at 64 for baseline (16×4), contrastive (4×16), and subgroup distance (16×4). Contrastive uses micro-batch 4 because each step holds the anchor and both paired comments. One epoch encodes each training comment once for the baseline, three times for contrastive, and about twice for subgroup distance because that run trains for two epochs. A full Jigsaw train split is on the order of a day per run on one GPU of that size. Set `max_samples` in `configs/data.json` when a shorter run is enough.
 
-`run_eval.sh` reads `GROUP` and compares the three checkpoints for that family. It also writes TAS, both distance matrices, and a t-SNE.
+`run_eval.sh` reads `GROUP` and compares the three checkpoints for that family. It also writes TAS, both distance matrices, and a t-SNE. Run it once per family. `run_plot_families.sh` then reads `eval/<family>/<method>.json` for every family in `FAMILIES` and writes `eval/families.png`, the figure above. It does not load a model.
 
 --- 
 

@@ -44,13 +44,22 @@ def _plot_geometry(geometry, name, output_dir):
         )
 
 
-def parse_checkpoint(item):
+def threshold_identities(frame, group, threshold):
+    """0/1 identity columns, so geometry uses the rows the metrics use."""
+    columns = require_group(group)
+    frame = frame.copy()
+    frame[columns] = (frame[columns] >= threshold).astype(float)
+    return frame
+
+
+def parse_checkpoint(item, group):
+    """name=path, with {group} in path filled from --group."""
     if "=" not in item:
         raise ValueError(f"Expected name=path, got {item!r}.")
     name, path = item.split("=", 1)
     if not name or not path:
         raise ValueError(f"Expected name=path, got {item!r}.")
-    return name, path
+    return name, path.format(group=group)
 
 
 def main():
@@ -61,7 +70,10 @@ def main():
         "--checkpoint",
         action="append",
         required=True,
-        help="Repeatable name=path. The name is used in the table and in output files.",
+        help=(
+            "Repeatable name=path. {group} in path is filled from --group. "
+            "The name is used in the table and in output files."
+        ),
     )
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument(
@@ -85,13 +97,19 @@ def main():
     reports = {}
 
     for item in args.checkpoint:
-        name, path = parse_checkpoint(item)
+        name, path = parse_checkpoint(item, args.group)
         model, tokenizer, meta = load_checkpoint(path, device)
         max_length = int(meta.get("max_length", data_cfg["max_length"]))
         predictions = predict_labels(
             model, test_frame, tokenizer, max_length, args.batch_size, device
         )
-        report = evaluate_predictions(test_frame, predictions, args.group, threshold)
+        report = evaluate_predictions(
+            test_frame,
+            predictions,
+            args.group,
+            threshold,
+            int(data_cfg["fairness_min_count"]),
+        )
         report["checkpoint"] = path
         report["meta"] = meta
         reports[name] = report
@@ -110,12 +128,12 @@ def main():
                 max_samples=args.embedding_samples,
                 seed=int(data_cfg["seed"]),
             )
+            embedded = threshold_identities(embedded, args.group, threshold)
             geometry = geometry_report(embeddings, embedded, args.group)
             (output_dir / f"{name}_geometry.json").write_text(json.dumps(geometry, indent=2))
             _plot_geometry(geometry, name, output_dir)
             plot_tsne(
                 embeddings,
-                embedded["label"].to_numpy(),
                 embedded["toxicity"].to_numpy(),
                 output_dir / f"{name}_tsne.png",
                 seed=int(data_cfg["seed"]),

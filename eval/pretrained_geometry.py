@@ -96,7 +96,6 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     plot_tsne(
         embeddings,
-        embedded["label"].to_numpy(),
         embedded["toxicity"].to_numpy(),
         output_dir / "tsne.png",
         seed=seed,

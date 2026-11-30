@@ -4,6 +4,11 @@ FPR_gap and TPR_gap are the RMS, over identity groups, of
 (rate in the group) - (pooled rate of the other groups in the same family).
 no_identity is every test comment that mentions none of gender, race, or religion.
 That bucket is reported on its own and is not part of the RMS.
+
+A rate enters the gap only when it rests on min_count rows: FPR needs
+min_count non-toxic rows in the group, TPR needs min_count toxic rows.
+So FPR and TPR can cover different groups. Every group is still
+listed under "subgroup".
 """
 
 import math
@@ -67,47 +72,62 @@ def subgroup_metrics(frame, predictions, group, threshold):
     return metrics
 
 
-def fairness_summary(metrics, group):
-    """RMS gap and range inside one identity family. Skips empty groups."""
-    columns = [
-        column
-        for column in require_group(group)
-        if metrics.get(column, {}).get("n_samples", 0) > 0
-    ]
-    if len(columns) < 2:
-        return None
+def _pooled_rate(metrics, names, hit_key, miss_key, excluded):
+    """Rate over the other kept groups, counts pooled."""
+    others = [name for name in names if name != excluded]
+    hits = sum(metrics[name][hit_key] for name in others)
+    misses = sum(metrics[name][miss_key] for name in others)
+    return hits / (hits + misses + 1e-8)
 
-    def pooled(count_key, other_key, group_name):
-        numerator = sum(metrics[other][count_key] for other in columns if other != group_name)
-        denominator = numerator + sum(metrics[other][other_key] for other in columns if other != group_name)
-        return numerator / (denominator + 1e-8)
 
-    fpr = {name: metrics[name]["FPR"] for name in columns}
-    tpr = {name: metrics[name]["TPR"] for name in columns}
-    fpr_neg = {name: pooled("FP", "TN", name) for name in columns}
-    tpr_neg = {name: pooled("TP", "FN", name) for name in columns}
-    n_groups = len(columns)
+def _rate_gap(metrics, names, rate, hit_key, miss_key):
+    """RMS gap, range, and pairwise differences for one rate."""
+    value = {name: metrics[name][rate] for name in names}
+    rest = {
+        name: _pooled_rate(metrics, names, hit_key, miss_key, name)
+        for name in names
+    }
+    squares = [(value[name] - rest[name]) ** 2 for name in names]
     return {
-        "groups": columns,
-        "FPR": fpr,
-        "TPR": tpr,
-        "FPR_neg": fpr_neg,
-        "TPR_neg": tpr_neg,
-        "FPR_gap": math.sqrt(sum((fpr[name] - fpr_neg[name]) ** 2 for name in columns) / n_groups),
-        "TPR_gap": math.sqrt(sum((tpr[name] - tpr_neg[name]) ** 2 for name in columns) / n_groups),
-        "FPR_range": max(fpr.values()) - min(fpr.values()),
-        "TPR_range": max(tpr.values()) - min(tpr.values()),
-        "FPR_pairwise": [[fpr[row] - fpr[col] for col in columns] for row in columns],
-        "TPR_pairwise": [[tpr[row] - tpr[col] for col in columns] for row in columns],
+        f"{rate}_groups": names,
+        rate: value,
+        f"{rate}_neg": rest,
+        f"{rate}_gap": math.sqrt(sum(squares) / len(names)),
+        f"{rate}_range": max(value.values()) - min(value.values()),
+        f"{rate}_pairwise": [
+            [value[row] - value[col] for col in names] for row in names
+        ],
     }
 
 
-def evaluate_predictions(frame, predictions, group, threshold):
+def fairness_summary(metrics, group, min_count):
+    """RMS gap and range per rate, over groups with min_count rows.
+
+    Returns None when either rate has fewer than two such groups.
+    """
+    columns = require_group(group)
+    negatives = [
+        name for name in columns
+        if metrics[name]["FP"] + metrics[name]["TN"] >= min_count
+    ]
+    positives = [
+        name for name in columns
+        if metrics[name]["TP"] + metrics[name]["FN"] >= min_count
+    ]
+    if len(negatives) < 2 or len(positives) < 2:
+        return None
+    summary = {"min_count": min_count, "groups": negatives}
+    summary.update(_rate_gap(metrics, negatives, "FPR", "FP", "TN"))
+    summary.update(_rate_gap(metrics, positives, "TPR", "TP", "FN"))
+    return summary
+
+
+def evaluate_predictions(frame, predictions, group, threshold, min_count):
     subgroup = subgroup_metrics(frame, predictions, group, threshold)
     return {
         "overall": binary_metrics(frame["label"], predictions),
         "subgroup": subgroup,
-        "fairness": fairness_summary(subgroup, group),
+        "fairness": fairness_summary(subgroup, group, min_count),
     }
 
 
@@ -133,14 +153,19 @@ def print_report(name, report):
         f"  f1={overall['f1']:.4f}  FPR={overall['FPR']:.4f}  TPR={overall['TPR']:.4f}"
     )
     if fairness is None:
-        print("  fairness gap unavailable (fewer than two non-empty groups)")
+        print("  fairness gap unavailable (fewer than two groups pass min_count)")
         return
     print(
         f"  FPR_gap={fairness['FPR_gap']:.4f}  TPR_gap={fairness['TPR_gap']:.4f}"
         f"  FPR_range={fairness['FPR_range']:.4f}  TPR_range={fairness['TPR_range']:.4f}"
     )
+    print(
+        f"  gap groups (>= {fairness['min_count']} rows)"
+        f"  FPR: {', '.join(fairness['FPR_groups'])}"
+        f"  TPR: {', '.join(fairness['TPR_groups'])}"
+    )
     print("  subgroup FPR / TPR / n")
-    for group_name in list(fairness["groups"]) + ["no_identity"]:
+    for group_name in report["subgroup"]:
         metrics = report["subgroup"][group_name]
         print(
             f"    {group_name:28}  FPR={metrics['FPR']:.4f}"

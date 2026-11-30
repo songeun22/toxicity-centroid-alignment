@@ -178,6 +178,7 @@ class OursTrainer:
             predictions,
             self.group,
             float(self.data_cfg["identity_threshold"]),
+            int(self.data_cfg["fairness_min_count"]),
         )
         fairness = report["fairness"]
         if fairness is None:

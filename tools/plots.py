@@ -134,6 +134,19 @@ def _style_colorbar(axis):
     colorbar.ax.yaxis.label.set_size(10)
 
 
+def _figure_legend(fig, axis):
+    """One legend row above all panels, clear of the bars."""
+    handles, labels = axis.get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=len(labels),
+        frameon=False,
+    )
+
+
 def plot_subgroup_metrics(reports, group, path):
     names = list(reports)
     order = _group_order(reports[names[0]])
@@ -161,10 +174,10 @@ def plot_subgroup_metrics(reports, group, path):
         axis.set_xticks(x)
         axis.set_xticklabels([display_name(name) for name in order], rotation=40, ha="right")
         axis.set_ylim(bottom=0)
-        axis.legend(loc="upper right")
         compact_ticks(axis, "y")
         frame_axis(axis)
-    fig.tight_layout()
+    _figure_legend(fig, axes[0, 0])
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
     save_figure(fig, path)
 
 
@@ -175,10 +188,10 @@ def plot_fairness_comparison(reports, group, path):
     colors = method_palette(names)
     fig, axes = plt.subplots(1, 2, figsize=(6.8, 3.2))
     panels = (
-        (axes[0], ["FPR_gap", "TPR_gap"]),
-        (axes[1], ["FPR_range", "TPR_range"]),
+        (axes[0], ["FPR_gap", "TPR_gap"], "Gap to other groups (RMS)"),
+        (axes[1], ["FPR_range", "TPR_range"], "Range (max − min)"),
     )
-    for axis, keys in panels:
+    for axis, keys, ylabel in panels:
         x = np.arange(len(keys))
         width = 0.8 / len(names)
         for index, name in enumerate(names):
@@ -193,45 +206,83 @@ def plot_fairness_comparison(reports, group, path):
                 edgecolor="black",
                 linewidth=0.6,
             )
+        axis.set_ylabel(ylabel)
         axis.set_xticks(x)
         axis.set_xticklabels(keys)
         axis.set_ylim(bottom=0)
-        axis.legend(loc="upper right")
         compact_ticks(axis, "y")
         frame_axis(axis)
-    fig.tight_layout()
+    _figure_legend(fig, axes[0])
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     save_figure(fig, path)
 
 
+def _fpr_difference(fairness, order):
+    """FPR(row) - FPR(column), upper triangle only.
+
+    Rows drop the last group and columns drop the first, so no row or
+    column is empty. The lower triangle repeats the upper with the sign
+    flipped and is masked.
+    """
+    fpr = fairness["FPR"]
+    matrix = np.array(
+        [[fpr[row] - fpr[col] for col in order[1:]] for row in order[:-1]]
+    )
+    return matrix, np.tril(np.ones_like(matrix, dtype=bool), k=-1)
+
+
 def plot_pairwise_fpr(reports, group, path):
-    named = [(name, report["fairness"]) for name, report in reports.items() if report["fairness"]]
+    """Rows sorted by the first method's FPR, so its cells are all >= 0."""
+    named = [
+        (name, report["fairness"])
+        for name, report in reports.items()
+        if report["fairness"]
+    ]
     if not named:
         return
-    span = max(np.max(np.abs(fairness["FPR_pairwise"])) for _, fairness in named)
-    span = max(float(span), 1e-3)
-    fig, axes = plt.subplots(1, len(named), figsize=(3.4 * len(named), 3.6), squeeze=False)
-    for axis, (name, fairness) in zip(axes[0], named):
-        labels = [display_name(item) for item in fairness["groups"]]
+    first = named[0][1]
+    order = sorted(first["groups"], key=lambda name: -first["FPR"][name])
+    if len(order) < 2:
+        return
+    cells = 0.8 * (len(order) - 1)
+    span = max(
+        float(np.max(np.abs(_fpr_difference(fairness, order)[0])))
+        for _, fairness in named
+    )
+    span = max(span, 1e-3)
+    fig, axes = plt.subplots(
+        1,
+        len(named),
+        figsize=((cells + 2.0) * len(named) + 1.0, cells + 1.9),
+        squeeze=False,
+    )
+    for index, (axis, (name, fairness)) in enumerate(zip(axes[0], named)):
+        matrix, mask = _fpr_difference(fairness, order)
+        last = index == len(named) - 1
         sns.heatmap(
-            np.asarray(fairness["FPR_pairwise"], dtype=float),
+            matrix,
+            mask=mask,
             annot=True,
-            fmt=".2f",
-            xticklabels=labels,
-            yticklabels=labels,
+            fmt="+.3f",
+            xticklabels=[display_name(item) for item in order[1:]],
+            yticklabels=[display_name(item) for item in order[:-1]],
             cmap=CMAP_DIVERGING,
             center=0,
             vmin=-span,
             vmax=span,
             linewidths=0.4,
             linecolor="white",
-            cbar_kws={"shrink": 0.8},
+            cbar=last,
+            cbar_kws={"shrink": 0.8, "label": "FPR(row) − FPR(column)"},
             annot_kws={"size": 8.5, "color": "black"},
             ax=axis,
         )
-        axis.set_ylabel(name)
+        axis.set_xlabel(display_name(name))
         axis.tick_params(axis="x", rotation=40)
+        axis.tick_params(axis="y", rotation=0)
         frame_axis(axis)
-        _style_colorbar(axis)
+        if last:
+            _style_colorbar(axis)
     fig.tight_layout()
     save_figure(fig, path)
 
@@ -358,46 +409,36 @@ def _legend_order(names):
     return [name for name in ordered if name in present]
 
 
-def plot_tsne(embeddings, labels, toxicity, path, seed=42, max_points=2000):
-    """PCA to 50, then cosine t-SNE. At most max_points rows, matching the old sample."""
+def plot_tsne(embeddings, toxicity, path, seed=42, max_points=2000):
+    """PCA to 50, then cosine t-SNE, colored by toxicity score.
+
+    At most max_points rows, matching the old sample.
+    """
     coordinates, chosen = _tsne_coordinates(embeddings, seed, max_points)
     if coordinates is None:
         print(f"Skip t-SNE, only {len(embeddings)} embeddings.")
         return
-    labels = np.asarray(labels)
-    toxicity = np.asarray(toxicity, dtype=float)
-    label_sample = labels[chosen]
-    toxicity_sample = toxicity[chosen]
-
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.6))
-    toxic = label_sample == 1
-    axes[0].scatter(
-        coordinates[~toxic, 0], coordinates[~toxic, 1],
-        s=10, c=RAMP[1], linewidths=0, alpha=0.85, label="non-toxic", rasterized=True,
-    )
-    axes[0].scatter(
-        coordinates[toxic, 0], coordinates[toxic, 1],
-        s=10, c=RAMP[-1], linewidths=0, alpha=0.85, label="toxic", rasterized=True,
-    )
-    axes[0].legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2, frameon=False)
-    artist = axes[1].scatter(
+    toxicity = np.asarray(toxicity, dtype=float)[chosen]
+    fig, axis = plt.subplots(figsize=(4.4, 3.6))
+    artist = axis.scatter(
         coordinates[:, 0], coordinates[:, 1],
-        s=10, c=toxicity_sample,
+        s=10, c=toxicity,
         cmap=LinearSegmentedColormap.from_list("violet_full", list(RAMP)),
         linewidths=0, alpha=0.85, rasterized=True,
     )
-    colorbar = fig.colorbar(artist, ax=axes[1], shrink=0.85, pad=0.02)
+    colorbar = fig.colorbar(artist, ax=axis, shrink=0.85, pad=0.02)
     colorbar.set_label("Toxicity", color="black", size=10)
     colorbar.outline.set_edgecolor("black")
     colorbar.outline.set_linewidth(0.8)
-    colorbar.ax.tick_params(colors="black", labelsize=8.5, width=0.8, length=3.5)
-    for axis in axes:
-        axis.set_xlabel("t-SNE 1")
-        axis.set_ylabel("t-SNE 2")
-        axis.set_aspect("equal", adjustable="datalim")
-        compact_ticks(axis, "x")
-        compact_ticks(axis, "y")
-        frame_axis(axis)
+    colorbar.ax.tick_params(
+        colors="black", labelsize=8.5, width=0.8, length=3.5
+    )
+    axis.set_xlabel("t-SNE 1")
+    axis.set_ylabel("t-SNE 2")
+    axis.set_aspect("equal", adjustable="datalim")
+    compact_ticks(axis, "x")
+    compact_ticks(axis, "y")
+    frame_axis(axis)
     fig.tight_layout()
     save_figure(fig, path)
 
@@ -729,4 +770,82 @@ def plot_valid_loss_time(series, path):
     compact_ticks(axis, "y")
     frame_axis(axis)
     fig.tight_layout()
+    save_figure(fig, path)
+
+
+FAMILY_PANELS = (
+    ("Accuracy", ("overall", "accuracy")),
+    ("FPR gap", ("fairness", "FPR_gap")),
+    ("TPR gap", ("fairness", "TPR_gap")),
+)
+
+
+def _method_bars(axis, x, values, width, name):
+    """Outlined bar. Ours carries a thick white hatch over its fill.
+
+    Returns a tuple of bar containers, last one outlined. The legend
+    overlays them, so the ours swatch shows the hatch and the outline.
+    """
+    color = method_color(name) or RAMP[3]
+    if "ours" not in name.lower():
+        return (axis.bar(
+            x, values, width, color=color, edgecolor="black", linewidth=0.6
+        ),)
+    with plt.rc_context({"hatch.linewidth": 2.2}):
+        fill = axis.bar(
+            x, values, width, color=color, hatch="//",
+            edgecolor="white", linewidth=0,
+        )
+    outline = axis.bar(
+        x, values, width, fill=False, edgecolor="black", linewidth=0.6
+    )
+    return fill, outline
+
+
+def _label_headroom(axis, top):
+    """Room above the tallest bar for its label, ticks only up to the data.
+
+    Without the tick trim, accuracy near 1 shows a 1.2 tick that no
+    value can reach.
+    """
+    axis.set_ylim(0, top * 1.25)
+    ticks = [tick for tick in axis.get_yticks() if tick <= top * 1.05]
+    axis.set_yticks(ticks)
+    axis.set_ylim(0, top * 1.25)
+
+
+def plot_family_comparison(reports, path):
+    """reports[family][method] -> one bar group per family, per metric."""
+    families = list(reports)
+    methods = list(reports[families[0]])
+    fig, axes = plt.subplots(1, len(FAMILY_PANELS), figsize=(9.6, 3.4))
+    x = np.arange(len(families))
+    width = 0.8 / len(methods)
+    for axis, (ylabel, keys) in zip(axes, FAMILY_PANELS):
+        handles = []
+        top = 0.0
+        for index, name in enumerate(methods):
+            values = [
+                _summary_value(reports[family][name], *keys)
+                for family in families
+            ]
+            top = max(top, max(values))
+            offset = (index - (len(methods) - 1) / 2) * width
+            handle = _method_bars(axis, x + offset, values, width * 0.92, name)
+            handles.append(handle)
+            axis.bar_label(
+                handle[-1], fmt="%.3f", fontsize=6.5, padding=2, rotation=90
+            )
+        axis.set_ylabel(ylabel)
+        axis.set_xticks(x)
+        axis.set_xticklabels(families)
+        _label_headroom(axis, top)
+        # Plain decimals, so ticks read the same as the bar labels.
+        axis.ticklabel_format(axis="y", style="plain", useOffset=False)
+        frame_axis(axis)
+    fig.legend(
+        handles, methods, loc="upper center", bbox_to_anchor=(0.5, 1.0),
+        ncol=len(methods), frameon=False, handlelength=2.4, handleheight=1.2,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     save_figure(fig, path)
